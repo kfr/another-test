@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,9 +14,11 @@ public static class GetWeekForecast
     public const string HubPath = "/hubs/week-forecast";
     public const string ForecastUpdatedMessage = "ForecastUpdated";
 
-    // Harestua, Lunner. MET Norway rejects coordinates with more than four decimals.
-    private const string ForecastPath = "weatherapi/locationforecast/2.0/compact?lat=60.1955&lon=10.7128";
     private const int DayCount = 7;
+    private const int MaxNameLength = 100;
+
+    // Shown when the client does not ask for a place.
+    private static readonly Location _harestua = new("Harestua", 60.1955, 10.7128);
 
     private static readonly TimeZoneInfo _norway = TimeZoneInfo.FindSystemTimeZoneById("Europe/Oslo");
 
@@ -31,6 +35,10 @@ public static class GetWeekForecast
     public record ForecastUnavailable(string Reason);
     public union Result(Forecasted, ForecastUnavailable);
 
+    public record Location(string Name, double Latitude, double Longitude);
+    public record InvalidLocation(string Reason);
+    public union LocationQuery(Location, InvalidLocation);
+
     public sealed class Options
     {
         public const string SectionName = "WeekForecast";
@@ -43,6 +51,7 @@ public static class GetWeekForecast
     {
         services.Configure<Options>(configuration.GetSection(Options.SectionName));
         services.AddSignalR();
+        services.AddSingleton<Subscriptions>();
         services.AddHostedService<Broadcaster>();
         services.AddHttpClient(HttpClientName, client =>
         {
@@ -58,29 +67,66 @@ public static class GetWeekForecast
 
     public static void Map(IEndpointRouteBuilder app)
     {
-        app.MapGet("/week-forecast/harestua", Handle).WithName(nameof(GetWeekForecast));
+        app.MapGet("/week-forecast", Handle).WithName(nameof(GetWeekForecast));
         app.MapHub<WeekForecastHub>(HubPath);
     }
 
     private static async Task<IResult> Handle(
+        string? name,
+        string? latitude,
+        string? longitude,
         IHttpClientFactory httpClientFactory,
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken) =>
-        await ExecuteAsync(httpClientFactory, timeProvider, cancellationToken) switch
+        ReadLocation(name, latitude, longitude) switch
         {
-            Forecasted f => Results.Ok(f.Forecast),
-            ForecastUnavailable u => LogUnavailable(loggerFactory.CreateLogger(nameof(GetWeekForecast)), u),
+            InvalidLocation i => Results.BadRequest(i.Reason),
+            Location location => await ExecuteAsync(location, httpClientFactory, timeProvider, cancellationToken) switch
+            {
+                Forecasted f => Results.Ok(f.Forecast),
+                ForecastUnavailable u => LogUnavailable(loggerFactory.CreateLogger(nameof(GetWeekForecast)), location, u),
+            },
         };
 
-    private static IResult LogUnavailable(ILogger logger, ForecastUnavailable unavailable)
+    private static IResult LogUnavailable(ILogger logger, Location location, ForecastUnavailable unavailable)
     {
-        logger.LogWarning("Week forecast for Harestua unavailable: {Reason}", unavailable.Reason);
+        logger.LogWarning("Week forecast for {Location} unavailable: {Reason}", location.Name, unavailable.Reason);
         return Results.Problem("The weather forecast service is unavailable.", statusCode: StatusCodes.Status502BadGateway);
     }
 
-    // Clients get the current forecast as soon as they connect, and updates from the Broadcaster after that.
+    // The query string is parsed by hand rather than bound, so the endpoint and the hub (which only sees the
+    // raw query string of the connection) accept exactly the same input.
+    private static LocationQuery ReadLocation(string? name, string? latitude, string? longitude)
+    {
+        if (name is null && latitude is null && longitude is null)
+        {
+            return _harestua;
+        }
+
+        var trimmedName = name?.Trim() ?? "";
+        if (trimmedName.Length is 0 or > MaxNameLength)
+        {
+            return new InvalidLocation($"The place needs a name of 1 to {MaxNameLength} characters.");
+        }
+
+        if (!TryParseCoordinate(latitude, 90, out var lat) || !TryParseCoordinate(longitude, 180, out var lon))
+        {
+            return new InvalidLocation("The place needs a latitude from -90 to 90 and a longitude from -180 to 180.");
+        }
+
+        // MET Norway rejects coordinates with more than four decimals.
+        return new Location(trimmedName, Math.Round(lat, 4), Math.Round(lon, 4));
+    }
+
+    private static bool TryParseCoordinate(string? value, double limit, out double coordinate) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out coordinate)
+        && coordinate >= -limit && coordinate <= limit;
+
+    // Each connection asks for one place in its query string, gets that place's forecast as soon as it
+    // connects, and updates from the Broadcaster after that. To change place, the client reconnects.
     public sealed class WeekForecastHub(
+        Subscriptions subscriptions,
         IHttpClientFactory httpClientFactory,
         TimeProvider timeProvider,
         ILogger<WeekForecastHub> logger) : Hub
@@ -88,22 +134,54 @@ public static class GetWeekForecast
         public override async Task OnConnectedAsync()
         {
             var cancellationToken = Context.ConnectionAborted;
-            switch (await ExecuteAsync(httpClientFactory, timeProvider, cancellationToken))
+            var query = Context.GetHttpContext()?.Request.Query;
+            switch (ReadLocation(query?["name"], query?["latitude"], query?["longitude"]))
             {
-                case Forecasted f:
-                    await Clients.Caller.SendAsync(ForecastUpdatedMessage, f.Forecast, cancellationToken);
-                    break;
-                case ForecastUnavailable u:
-                    logger.LogWarning("Week forecast for Harestua unavailable: {Reason}", u.Reason);
+                case InvalidLocation i:
+                    logger.LogWarning("Rejected week forecast connection: {Reason}", i.Reason);
+                    Context.Abort();
+                    return;
+                case Location location:
+                    subscriptions.Add(Context.ConnectionId, location);
+                    switch (await ExecuteAsync(location, httpClientFactory, timeProvider, cancellationToken))
+                    {
+                        case Forecasted f:
+                            await Clients.Caller.SendAsync(ForecastUpdatedMessage, f.Forecast, cancellationToken);
+                            break;
+                        case ForecastUnavailable u:
+                            logger.LogWarning("Week forecast for {Location} unavailable: {Reason}", location.Name, u.Reason);
+                            break;
+                    }
+
                     break;
             }
 
             await base.OnConnectedAsync();
         }
+
+        public override Task OnDisconnectedAsync(Exception? exception)
+        {
+            subscriptions.Remove(Context.ConnectionId);
+            return base.OnDisconnectedAsync(exception);
+        }
+    }
+
+    // Which place each connected client follows, so the Broadcaster fetches each place once per refresh.
+    public sealed class Subscriptions
+    {
+        private readonly ConcurrentDictionary<string, Location> _locations = new();
+
+        public void Add(string connectionId, Location location) => _locations[connectionId] = location;
+
+        public void Remove(string connectionId) => _locations.TryRemove(connectionId, out _);
+
+        public IReadOnlyList<IGrouping<Location, string>> ByLocation() =>
+            [.. _locations.GroupBy(pair => pair.Value, pair => pair.Key)];
     }
 
     private sealed class Broadcaster(
         IHubContext<WeekForecastHub> hubContext,
+        Subscriptions subscriptions,
         IHttpClientFactory httpClientFactory,
         TimeProvider timeProvider,
         IOptions<Options> options,
@@ -116,14 +194,17 @@ public static class GetWeekForecast
             {
                 while (await timer.WaitForNextTickAsync(stoppingToken))
                 {
-                    switch (await GetWeekForecast.ExecuteAsync(httpClientFactory, timeProvider, stoppingToken))
+                    foreach (var group in subscriptions.ByLocation())
                     {
-                        case Forecasted f:
-                            await hubContext.Clients.All.SendAsync(ForecastUpdatedMessage, f.Forecast, stoppingToken);
-                            break;
-                        case ForecastUnavailable u:
-                            logger.LogWarning("Week forecast for Harestua unavailable: {Reason}", u.Reason);
-                            break;
+                        switch (await GetWeekForecast.ExecuteAsync(group.Key, httpClientFactory, timeProvider, stoppingToken))
+                        {
+                            case Forecasted f:
+                                await hubContext.Clients.Clients([.. group]).SendAsync(ForecastUpdatedMessage, f.Forecast, stoppingToken);
+                                break;
+                            case ForecastUnavailable u:
+                                logger.LogWarning("Week forecast for {Location} unavailable: {Reason}", group.Key.Name, u.Reason);
+                                break;
+                        }
                     }
                 }
             }
@@ -135,6 +216,7 @@ public static class GetWeekForecast
     }
 
     private static async Task<Result> ExecuteAsync(
+        Location location,
         IHttpClientFactory httpClientFactory,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
@@ -142,8 +224,10 @@ public static class GetWeekForecast
         LocationForecast? forecast;
         try
         {
-            forecast = await httpClientFactory.CreateClient(HttpClientName)
-                .GetFromJsonAsync<LocationForecast>(ForecastPath, cancellationToken);
+            forecast = await httpClientFactory.CreateClient(HttpClientName).GetFromJsonAsync<LocationForecast>(
+                string.Create(CultureInfo.InvariantCulture,
+                    $"weatherapi/locationforecast/2.0/compact?lat={location.Latitude}&lon={location.Longitude}"),
+                cancellationToken);
         }
         catch (HttpRequestException exception)
         {
@@ -163,7 +247,7 @@ public static class GetWeekForecast
         var days = Summarize(forecast.Properties.Timeseries, DateOnly.FromDateTime(ToNorway(now).DateTime));
         return days.Count == 0
             ? new ForecastUnavailable("The forecast has no data for the coming week.")
-            : new Forecasted(new Response("Harestua", now, days));
+            : new Forecasted(new Response(location.Name, now, days));
     }
 
     // Groups the forecast steps by Norwegian calendar day. The series is hourly for the first days and

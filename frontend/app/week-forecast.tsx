@@ -3,6 +3,8 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
 import { useEffect, useState } from "react";
 import ForecastGraph from "./forecast-graph";
+import PlaceSearch from "./place-search";
+import { forecastHubUrl, harestua, type Place } from "./places";
 import { describeSymbol } from "./weather-symbols";
 
 // Mirrors GetWeekForecast.Response in the API.
@@ -25,40 +27,61 @@ type ConnectionStatus = "connecting" | "live" | "reconnecting" | "disconnected";
 const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5278";
 
 export default function WeekForecast() {
+  const [place, setPlace] = useState<Place>(harestua);
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
 
+  function selectPlace(selected: Place) {
+    // Clear the old place's forecast so it is not shown under the new place's name.
+    setForecast(null);
+    setStatus("connecting");
+    setPlace(selected);
+  }
+
   useEffect(() => {
+    // Each connection follows one place, so choosing another place opens a new connection.
     const connection = new HubConnectionBuilder()
-      .withUrl(`${apiUrl}/hubs/week-forecast`)
+      .withUrl(forecastHubUrl(apiUrl, place))
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
       .build();
+    // Stopping the old place's connection still fires its callbacks; they must not touch the new place's state.
+    let current = true;
+    const ifCurrent =
+      <T extends unknown[]>(update: (...args: T) => void) =>
+      (...args: T) => {
+        if (current) {
+          update(...args);
+        }
+      };
 
     // The hub sends the current forecast on connect and pushes a new one whenever it refreshes.
-    connection.on("ForecastUpdated", (update: Forecast) => setForecast(update));
-    connection.onreconnecting(() => setStatus("reconnecting"));
-    connection.onreconnected(() => setStatus("live"));
-    connection.onclose(() => setStatus("disconnected"));
+    connection.on("ForecastUpdated", ifCurrent((update: Forecast) => setForecast(update)));
+    connection.onreconnecting(ifCurrent(() => setStatus("reconnecting")));
+    connection.onreconnected(ifCurrent(() => setStatus("live")));
+    connection.onclose(ifCurrent(() => setStatus("disconnected")));
 
     connection
       .start()
-      .then(() => setStatus("live"))
-      .catch(() => setStatus("disconnected"));
+      .then(ifCurrent(() => setStatus("live")))
+      .catch(ifCurrent(() => setStatus("disconnected")));
 
     return () => {
+      current = false;
       if (connection.state !== HubConnectionState.Disconnected) {
         void connection.stop();
       }
     };
-  }, []);
+  }, [place]);
 
   return (
     <section>
       <header className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-3xl font-bold">Været på {forecast?.location ?? "Harestua"}</h1>
+        <h1 className="text-3xl font-bold">Værvarsel for {place.name}</h1>
         <StatusBadge status={status} />
       </header>
+
+      <PlaceSearch apiUrl={apiUrl} onSelect={selectPlace} />
 
       {forecast === null ? (
         <p className="text-slate-600">

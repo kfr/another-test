@@ -20,7 +20,7 @@ cd frontend && npm install && npm run dev                         # Next.js fron
 cd frontend && npm test                                          # frontend unit tests (Node test runner)
 ```
 
-`frontend/` is a Next.js (App Router) + Tailwind CSS app. It gets the Harestua week forecast from the API's SignalR hub at `/hubs/week-forecast`. Set its API base URL with `NEXT_PUBLIC_API_URL` (see `frontend/.env.example`). The API allows the frontend's origin through CORS (`Frontend:AllowedOrigins`, set in `appsettings.Development.json`).
+`frontend/` is a Next.js (App Router) + Tailwind CSS app. It searches for places through the API (`/places`) and gets the week forecast for the chosen place (Harestua by default) from the API's SignalR hub at `/hubs/week-forecast`. Set its API base URL with `NEXT_PUBLIC_API_URL` (see `frontend/.env.example`). The API allows the frontend's origin through CORS (`Frontend:AllowedOrigins`, set in `appsettings.Development.json`).
 
 Both launch profiles set `ASPNETCORE_ENVIRONMENT=Development`.
 

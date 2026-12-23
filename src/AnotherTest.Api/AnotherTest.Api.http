@@ -15,7 +15,17 @@ Accept: application/json
 
 ###
 
-GET {{AnotherTest.Api_HostAddress}}/week-forecast/harestua
+GET {{AnotherTest.Api_HostAddress}}/week-forecast
+Accept: application/json
+
+###
+
+GET {{AnotherTest.Api_HostAddress}}/week-forecast?name=Bergen&latitude=60.3913&longitude=5.3221
+Accept: application/json
+
+###
+
+GET {{AnotherTest.Api_HostAddress}}/places?query=Bergen
 Accept: application/json
 
 ###
