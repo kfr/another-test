@@ -22,12 +22,23 @@ public static class GetWeekForecast
 
     private static readonly TimeZoneInfo _norway = TimeZoneInfo.FindSystemTimeZoneById("Europe/Oslo");
 
+    // One forecast step. PrecipitationMm and SymbolCode cover the PeriodHours (1 or 6) that start at Time.
+    public record Hour(
+        DateTimeOffset Time,
+        double TemperatureC,
+        double PrecipitationMm,
+        int PeriodHours,
+        double WindSpeedMps,
+        double WindFromDirectionDegrees,
+        string? SymbolCode);
+
     public record Day(
         DateOnly Date,
         double MinTemperatureC,
         double MaxTemperatureC,
         double PrecipitationMm,
-        string? SymbolCode);
+        string? SymbolCode,
+        IReadOnlyList<Hour> Hours);
 
     public record Response(string Location, DateTimeOffset UpdatedAt, IReadOnlyList<Day> Days);
 
@@ -271,8 +282,29 @@ public static class GetWeekForecast
                 g.Where(s => s.Step.Data.Next6Hours?.Summary is not null)
                     .OrderBy(s => Math.Abs(s.Local.Hour - 12))
                     .Select(s => s.Step.Data.Next6Hours?.Summary?.SymbolCode)
-                    .FirstOrDefault())),
+                    .FirstOrDefault(),
+                [.. g.OrderBy(s => s.Local).Select(s => ToHour(s.Local, s.Step.Data))])),
     ];
+
+    // Like the daily total, the one-hour period is preferred over the overlapping six-hour one.
+    private static Hour ToHour(DateTimeOffset local, TimeStepData data)
+    {
+        var (period, periodHours) = (data.Next1Hours, data.Next6Hours) switch
+        {
+            ({ } oneHour, _) => (oneHour, 1),
+            (null, { } sixHours) => (sixHours, 6),
+            (null, null) => ((Period?)null, 1),
+        };
+        var details = data.Instant.Details;
+        return new Hour(
+            local,
+            details.AirTemperature,
+            Math.Round(period?.Details.PrecipitationAmount ?? 0, 1),
+            periodHours,
+            details.WindSpeed,
+            details.WindFromDirection,
+            period?.Summary?.SymbolCode);
+    }
 
     private static DateTimeOffset ToNorway(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, _norway);
 
@@ -285,7 +317,10 @@ public static class GetWeekForecast
         [property: JsonPropertyName("next_1_hours")] Period? Next1Hours,
         [property: JsonPropertyName("next_6_hours")] Period? Next6Hours);
     private record Instant(InstantDetails Details);
-    private record InstantDetails([property: JsonPropertyName("air_temperature")] double AirTemperature);
+    private record InstantDetails(
+        [property: JsonPropertyName("air_temperature")] double AirTemperature,
+        [property: JsonPropertyName("wind_speed")] double WindSpeed,
+        [property: JsonPropertyName("wind_from_direction")] double WindFromDirection);
     private record Period(PeriodSummary? Summary, PeriodDetails Details);
     private record PeriodSummary([property: JsonPropertyName("symbol_code")] string SymbolCode);
     private record PeriodDetails([property: JsonPropertyName("precipitation_amount")] double PrecipitationAmount);
