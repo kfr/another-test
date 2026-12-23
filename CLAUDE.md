@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-ASP.NET Core minimal API on .NET 11 (`net11.0`), still close to the `dotnet new webapi` template. The solution file is `AnotherTest.slnx` (the XML solution format) and holds one project, `src/AnotherTest.Api`. There is no test project yet.
+ASP.NET Core minimal API on .NET 11 (`net11.0`), still close to the `dotnet new webapi` template. The solution file is `AnotherTest.slnx` (the XML solution format) and holds the API project, `src/AnotherTest.Api`, and the xUnit test project, `tests/AnotherTest.Api.Tests`.
 
 ## Commands
 
@@ -14,6 +14,7 @@ Run from the repo root:
 dotnet build AnotherTest.slnx
 dotnet run --project src/AnotherTest.Api                         # "http" profile: http://localhost:5278
 dotnet run --project src/AnotherTest.Api --launch-profile https  # https://localhost:7062 + http://localhost:5278
+dotnet test AnotherTest.slnx
 dotnet format AnotherTest.slnx                                   # formatting / lint
 ```
 

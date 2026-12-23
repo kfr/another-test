@@ -9,3 +9,8 @@ GET {{AnotherTest.Api_HostAddress}}/weatherforecast/
 Accept: application/json
 
 ###
+
+GET {{AnotherTest.Api_HostAddress}}/christmas-weather/harestua/2026
+Accept: application/json
+
+###
