@@ -20,6 +20,17 @@ dotnet format AnotherTest.slnx                                   # formatting / 
 
 Both launch profiles set `ASPNETCORE_ENVIRONMENT=Development`.
 
+The frontend (Next.js App Router + Tailwind CSS v4) lives in `frontend/`, run from there:
+
+```sh
+npm install
+npm run dev        # http://localhost:3000, expects the API on http://localhost:5278 (NEXT_PUBLIC_API_URL)
+npm run build
+npm run typecheck
+```
+
+It gets the weekly Harestua forecast from the SignalR hub `/hubs/weekly-forecast` (slice `Features/WeeklyForecast/GetWeeklyForecast.cs`). Browsers reach the API through CORS; allowed origins come from `Frontend:Origins` (set to `http://localhost:3000` in `appsettings.Development.json`).
+
 ## Architecture
 
 - `Program.cs` holds everything: service registration, the middleware pipeline, endpoints (`app.MapGet(...)`) and the models, as top-level statements with records at the bottom of the file. There are no controllers.
