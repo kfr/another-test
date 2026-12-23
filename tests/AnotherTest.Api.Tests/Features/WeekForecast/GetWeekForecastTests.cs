@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using AnotherTest.Api.Features.WeekForecast;
@@ -9,7 +10,7 @@ namespace AnotherTest.Api.Tests.Features.WeekForecast;
 
 public sealed class GetWeekForecastTests
 {
-    private const string Route = "/week-forecast/harestua";
+    private const string Route = "/week-forecast";
 
     // 21:00 in Norway on 23 December, so "today" is the 23rd and the week runs through the 29th.
     private static readonly DateTimeOffset _now = new(2026, 12, 23, 20, 0, 0, TimeSpan.Zero);
@@ -49,7 +50,8 @@ public sealed class GetWeekForecastTests
     [Fact]
     public async Task SummarizesTheComingWeekPerNorwegianDay()
     {
-        using var factory = CreateFactory(HttpStatusCode.OK, _forecast);
+        var requests = new ConcurrentQueue<Uri>();
+        using var factory = CreateFactory(HttpStatusCode.OK, _forecast, requests);
         using var client = factory.CreateClient();
 
         var forecast = await client.GetFromJsonAsync<Forecast>(Route);
@@ -58,6 +60,40 @@ public sealed class GetWeekForecastTests
         Assert.Equal("Harestua", forecast.Location);
         Assert.Equal(_now, forecast.UpdatedAt);
         Assert.Equal(_expectedDays, forecast.Days);
+        Assert.Contains(requests, uri => uri.Query == "?lat=60.1955&lon=10.7128");
+    }
+
+    [Fact]
+    public async Task ForecastsTheRequestedPlace()
+    {
+        var requests = new ConcurrentQueue<Uri>();
+        using var factory = CreateFactory(HttpStatusCode.OK, _forecast, requests);
+        using var client = factory.CreateClient();
+
+        var forecast = await client.GetFromJsonAsync<Forecast>($"{Route}?name=Bergen&latitude=60.391263&longitude=5.322054");
+
+        Assert.NotNull(forecast);
+        Assert.Equal("Bergen", forecast.Location);
+        Assert.Equal(_expectedDays, forecast.Days);
+        // MET Norway rejects coordinates with more than four decimals.
+        Assert.Contains(requests, uri => uri.Query == "?lat=60.3913&lon=5.3221");
+    }
+
+    [Theory]
+    [InlineData("?name=Bergen&latitude=91&longitude=5")]
+    [InlineData("?name=Bergen&latitude=60&longitude=-181")]
+    [InlineData("?name=Bergen&latitude=north&longitude=5")]
+    [InlineData("?name=Bergen&latitude=60")]
+    [InlineData("?name=%20&latitude=60&longitude=5")]
+    [InlineData("?latitude=60&longitude=5")]
+    public async Task RejectsAnInvalidPlace(string query)
+    {
+        using var factory = CreateFactory(HttpStatusCode.OK, _forecast);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync(Route + query);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
@@ -75,26 +111,47 @@ public sealed class GetWeekForecastTests
     public async Task SendsForecastToClientsWhenTheyConnect()
     {
         using var factory = CreateFactory(HttpStatusCode.OK, _forecast);
+
+        var forecast = await ReceiveForecastAsync(factory, GetWeekForecast.HubPath);
+
+        Assert.Equal("Harestua", forecast.Location);
+        Assert.Equal(_expectedDays, forecast.Days);
+    }
+
+    [Fact]
+    public async Task SendsTheRequestedPlaceToClientsWhenTheyConnect()
+    {
+        var requests = new ConcurrentQueue<Uri>();
+        using var factory = CreateFactory(HttpStatusCode.OK, _forecast, requests);
+
+        var forecast = await ReceiveForecastAsync(
+            factory, $"{GetWeekForecast.HubPath}?name=Troms%C3%B8&latitude=69.6489&longitude=18.9551");
+
+        Assert.Equal("Tromsø", forecast.Location);
+        Assert.Contains(requests, uri => uri.Query == "?lat=69.6489&lon=18.9551");
+    }
+
+    private static async Task<Forecast> ReceiveForecastAsync(WebApplicationFactory<Program> factory, string path)
+    {
         var received = new TaskCompletionSource<Forecast>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var connection = new HubConnectionBuilder()
-            .WithUrl(new Uri(factory.Server.BaseAddress, GetWeekForecast.HubPath), options =>
+            .WithUrl(new Uri(factory.Server.BaseAddress, path), options =>
                 options.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler())
             .Build();
         connection.On<Forecast>(GetWeekForecast.ForecastUpdatedMessage, received.SetResult);
 
         await connection.StartAsync();
-        var forecast = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
-
-        Assert.Equal(_expectedDays, forecast.Days);
+        return await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
-    private static WebApplicationFactory<Program> CreateFactory(HttpStatusCode status, string body) =>
+    private static WebApplicationFactory<Program> CreateFactory(
+        HttpStatusCode status, string body, ConcurrentQueue<Uri>? requests = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<TimeProvider>(new FixedTimeProvider(_now));
                 services.AddHttpClient(GetWeekForecast.HttpClientName)
-                    .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(status, body));
+                    .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(status, body, requests ?? new()));
             }));
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
@@ -102,12 +159,19 @@ public sealed class GetWeekForecastTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    private sealed class StubHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    private sealed class StubHandler(HttpStatusCode status, string body, ConcurrentQueue<Uri> requests) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(status)
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri is { } uri)
+            {
+                requests.Enqueue(uri);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(status)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             });
+        }
     }
 }
