@@ -1,3 +1,23 @@
+<!-- factory: template, fill in before merging -->
+# another-test
+
+What this repository is, who owns it, and what an agent must know before it changes anything.
+
+## Commands
+
+```bash
+dotnet build AnotherTest.slnx
+dotnet test AnotherTest.slnx --no-build
+dotnet format AnotherTest.slnx --verify-no-changes --no-restore
+```
+
+These are the checks in `.factory/checks.json`. The factory runs them on every agent branch before it opens a PR.
+
+## Rules
+
+- Write the rules the agent works by and the reviews judge by: architecture, naming, tests, what never to touch.
+- Remove the first line of this file when it is done. Until then the onboarding check reports it as not ready.
+=======
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
@@ -109,3 +129,4 @@ The project's C# version (from the .NET 11 SDK) has native `union` types, so no 
 - `TreatWarningsAsErrors` and `EnforceCodeStyleInBuild` are on, so every compiler warning and every `.editorconfig` rule at `warning`/`error` level breaks the build. Fix the code. Do not lower severities or add `#pragma warning disable` without a clear reason.
 - Run `dotnet format AnotherTest.slnx` before you commit. `dotnet format AnotherTest.slnx --verify-no-changes` checks without changing anything.
 - Write comments that explain *why*, not *what*. Delete commented-out code.
+
