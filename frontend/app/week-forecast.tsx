@@ -2,7 +2,9 @@
 
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
 import { useEffect, useState } from "react";
+import DayHours from "./day-hours";
 import ForecastGraph from "./forecast-graph";
+import { type Hour } from "./hours";
 import PlaceSearch from "./place-search";
 import { forecastHubUrl, harestua, type Place } from "./places";
 import { describeSymbol } from "./weather-symbols";
@@ -14,6 +16,7 @@ type Day = {
   maxTemperatureC: number;
   precipitationMm: number;
   symbolCode: string | null;
+  hours: Hour[];
 };
 
 type Forecast = {
@@ -30,10 +33,12 @@ export default function WeekForecast() {
   const [place, setPlace] = useState<Place>(harestua);
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
   function selectPlace(selected: Place) {
     // Clear the old place's forecast so it is not shown under the new place's name.
     setForecast(null);
+    setSelectedDate(null);
     setStatus("connecting");
     setPlace(selected);
   }
@@ -74,6 +79,9 @@ export default function WeekForecast() {
     };
   }, [place]);
 
+  // A live update that drops the selected day (it has passed) hides the panel by itself.
+  const selectedDay = forecast?.days.find((day) => day.date === selectedDate);
+
   return (
     <section>
       <header className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
@@ -91,9 +99,15 @@ export default function WeekForecast() {
         <>
           <ul className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-7">
             {forecast.days.map((day) => (
-              <DayCard key={day.date} day={day} />
+              <DayCard
+                key={day.date}
+                day={day}
+                selected={day.date === selectedDate}
+                onSelect={() => setSelectedDate((current) => (current === day.date ? null : day.date))}
+              />
             ))}
           </ul>
+          {selectedDay !== undefined && <DayHours day={selectedDay} />}
           <ForecastGraph days={forecast.days} />
           <p className="mt-6 text-sm text-slate-500">
             Oppdatert {new Date(forecast.updatedAt).toLocaleString("nb-NO")}. Data fra Meteorologisk institutt.
@@ -104,19 +118,26 @@ export default function WeekForecast() {
   );
 }
 
-function DayCard({ day }: { day: Day }) {
+function DayCard({ day, selected, onSelect }: { day: Day; selected: boolean; onSelect: () => void }) {
   // Dates are calendar days in Norway; parse at noon so no time zone shifts them to another day.
   const date = new Date(`${day.date}T12:00:00`);
   return (
-    <li className="rounded-xl bg-white p-4 text-center shadow-sm">
-      <p className="font-semibold">{date.toLocaleDateString("nb-NO", { weekday: "short" })}</p>
-      <p className="text-sm text-slate-500">{date.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })}</p>
-      <p className="my-3 text-sm text-slate-700">{describeSymbol(day.symbolCode)}</p>
-      <p className="text-lg">
-        <span className="font-bold text-red-600">{Math.round(day.maxTemperatureC)}°</span>{" "}
-        <span className="text-blue-600">{Math.round(day.minTemperatureC)}°</span>
-      </p>
-      <p className="mt-1 text-sm text-sky-700">{day.precipitationMm.toFixed(1)} mm</p>
+    <li>
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={onSelect}
+        className={`h-full w-full cursor-pointer rounded-xl bg-white p-4 text-center shadow-sm hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-800 ${selected ? "ring-2 ring-sky-600" : ""}`}
+      >
+        <span className="block font-semibold">{date.toLocaleDateString("nb-NO", { weekday: "short" })}</span>
+        <span className="block text-sm text-slate-500">{date.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })}</span>
+        <span className="block my-3 text-sm text-slate-700">{describeSymbol(day.symbolCode)}</span>
+        <span className="block text-lg">
+          <span className="font-bold text-red-600">{Math.round(day.maxTemperatureC)}°</span>{" "}
+          <span className="text-blue-600">{Math.round(day.minTemperatureC)}°</span>
+        </span>
+        <span className="block mt-1 text-sm text-sky-700">{day.precipitationMm.toFixed(1)} mm</span>
+      </button>
     </li>
   );
 }
