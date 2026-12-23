@@ -2,6 +2,7 @@
 
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
 import { useEffect, useState } from "react";
+import ForecastGraph from "./forecast-graph";
 import { describeSymbol } from "./weather-symbols";
 
 // Mirrors GetWeekForecast.Response in the API.
@@ -70,6 +71,7 @@ export default function WeekForecast() {
               <DayCard key={day.date} day={day} />
             ))}
           </ul>
+          <ForecastGraph days={forecast.days} />
           <p className="mt-6 text-sm text-slate-500">
             Oppdatert {new Date(forecast.updatedAt).toLocaleString("nb-NO")}. Data fra Meteorologisk institutt.
           </p>
