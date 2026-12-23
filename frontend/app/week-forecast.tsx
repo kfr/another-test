@@ -2,6 +2,7 @@
 
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
 import { useEffect, useState } from "react";
+import { describeSymbol } from "./weather-symbols";
 
 // Mirrors GetWeekForecast.Response in the API.
 type Day = {
@@ -54,13 +55,13 @@ export default function WeekForecast() {
   return (
     <section>
       <header className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-3xl font-bold">Weather in {forecast?.location ?? "Harestua"}</h1>
+        <h1 className="text-3xl font-bold">Været på {forecast?.location ?? "Harestua"}</h1>
         <StatusBadge status={status} />
       </header>
 
       {forecast === null ? (
         <p className="text-slate-600">
-          {status === "disconnected" ? "Could not connect to the forecast service." : "Loading forecast…"}
+          {status === "disconnected" ? "Kunne ikke koble til værtjenesten." : "Henter værvarsel…"}
         </p>
       ) : (
         <>
@@ -70,7 +71,7 @@ export default function WeekForecast() {
             ))}
           </ul>
           <p className="mt-6 text-sm text-slate-500">
-            Updated {new Date(forecast.updatedAt).toLocaleString("nb-NO")}. Data from MET Norway.
+            Oppdatert {new Date(forecast.updatedAt).toLocaleString("nb-NO")}. Data fra Meteorologisk institutt.
           </p>
         </>
       )}
@@ -83,9 +84,9 @@ function DayCard({ day }: { day: Day }) {
   const date = new Date(`${day.date}T12:00:00`);
   return (
     <li className="rounded-xl bg-white p-4 text-center shadow-sm">
-      <p className="font-semibold">{date.toLocaleDateString("en-GB", { weekday: "short" })}</p>
-      <p className="text-sm text-slate-500">{date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</p>
-      <p className="my-3 text-sm text-slate-700">{describe(day.symbolCode)}</p>
+      <p className="font-semibold">{date.toLocaleDateString("nb-NO", { weekday: "short" })}</p>
+      <p className="text-sm text-slate-500">{date.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })}</p>
+      <p className="my-3 text-sm text-slate-700">{describeSymbol(day.symbolCode)}</p>
       <p className="text-lg">
         <span className="font-bold text-red-600">{Math.round(day.maxTemperatureC)}°</span>{" "}
         <span className="text-blue-600">{Math.round(day.minTemperatureC)}°</span>
@@ -102,14 +103,11 @@ function StatusBadge({ status }: { status: ConnectionStatus }) {
     reconnecting: "bg-amber-100 text-amber-800",
     disconnected: "bg-red-100 text-red-800",
   };
-  return <span className={`rounded-full px-3 py-1 text-sm font-medium ${styles[status]}`}>{status}</span>;
-}
-
-// MET Norway symbol codes look like "partlycloudy_day" or "lightsnowshowers_night".
-function describe(symbolCode: string | null): string {
-  if (symbolCode === null) {
-    return "–";
-  }
-  const name = symbolCode.replace(/_(day|night|polartwilight)$/, "");
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  const labels: Record<ConnectionStatus, string> = {
+    connecting: "kobler til",
+    live: "direkte",
+    reconnecting: "kobler til på nytt",
+    disconnected: "frakoblet",
+  };
+  return <span className={`rounded-full px-3 py-1 text-sm font-medium ${styles[status]}`}>{labels[status]}</span>;
 }
