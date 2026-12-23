@@ -16,7 +16,10 @@ dotnet run --project src/AnotherTest.Api                         # "http" profil
 dotnet run --project src/AnotherTest.Api --launch-profile https  # https://localhost:7062 + http://localhost:5278
 dotnet test AnotherTest.slnx
 dotnet format AnotherTest.slnx                                   # formatting / lint
+cd frontend && npm install && npm run dev                         # Next.js frontend: http://localhost:3000
 ```
+
+`frontend/` is a Next.js (App Router) + Tailwind CSS app. It gets the Harestua week forecast from the API's SignalR hub at `/hubs/week-forecast`. Set its API base URL with `NEXT_PUBLIC_API_URL` (see `frontend/.env.example`). The API allows the frontend's origin through CORS (`Frontend:AllowedOrigins`, set in `appsettings.Development.json`).
 
 Both launch profiles set `ASPNETCORE_ENVIRONMENT=Development`.
 
