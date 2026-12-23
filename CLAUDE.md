@@ -1,4 +1,4 @@
-# another-test
+# CLAUDE.md
 
 What this repository is, who owns it, and what an agent must know before it changes anything.
 
