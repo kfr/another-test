@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "checks": [
+    { "name": "build", "run": "dotnet build AnotherTest.slnx" },
+    { "name": "test", "run": "dotnet test AnotherTest.slnx --no-build" },
+    { "name": "format", "run": "dotnet format AnotherTest.slnx --verify-no-changes --no-restore" }
+  ]
+}
