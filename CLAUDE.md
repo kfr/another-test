@@ -1,4 +1,3 @@
-<!-- factory: template, fill in before merging -->
 # another-test
 
 What this repository is, who owns it, and what an agent must know before it changes anything.
